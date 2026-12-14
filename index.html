@@ -72,6 +72,7 @@ table.logt{border-collapse:collapse;font-size:12.5px;width:100%;font-variant-num
 table.logt th,table.logt td{border:1px solid #8a9aa3;padding:3px 5px;text-align:center;white-space:nowrap}
 table.logt th{background:#e9eef1;color:#13212b;font-size:11px;font-weight:700}
 table.logt td.nop{border:0;background:none}
+#gyro input.autov{color:#1b5c86;background:#eaf3fa;font-style:italic}
 .logwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
 @media print{.logwrap{overflow:visible}}
 .sheet table.logt{font-size:6.3pt;table-layout:auto}.sheet .page:not(.land) table.logt th{font-size:5.6pt}.sheet .page:not(.land) table.logt{table-layout:fixed}.sheet .page:not(.land) table.logt th,.sheet .page:not(.land) table.logt td{white-space:normal;padding:0.5mm 0.3mm}.sheet .page:not(.land) table.logt td{font-size:6.1pt}.sheet .page:not(.land) table.logt th{overflow-wrap:anywhere}.sheet table.logt th,.sheet table.logt td{padding:0.6mm 0.8mm;height:auto;border:0.15mm solid #555}.sheet table.logt th{font-size:6.6pt;background:#e9e9e9}
@@ -356,7 +357,7 @@ table.alm td.hc,table.alm th.hc{background:#ffd54a;font-weight:700}
   <div><label for="g_gh">Gyro pruva (°)</label><input id="g_gh" data-g="gh" inputmode="decimal" placeholder="045.0"></div>
   <div><label for="g_sh">Standart pusula pruva (°)</label><input id="g_sh" data-g="sh" inputmode="decimal" placeholder="isteğe bağlı"></div>
   <div><label for="g_th">Steering pusula pruva (°)</label><input id="g_th" data-g="th" inputmode="decimal" placeholder="isteğe bağlı"></div>
- </div><p class="hint">Standart pusula hatası için ya kerteriz ya da pruva yeterli. İkisi de varsa kerteriz kullanılır.</p></fieldset>
+ </div><p class="hint">Standart kerteriz veya pruvadan birini gir; diğeri hatadan otomatik hesaplanır (mavi). Hangisini en son değiştirirsen hata ondan bulunur.</p></fieldset>
  <fieldset class="gfs"><legend>4 · Varyasyon ve kayıt bilgileri</legend><div class="fin">
   <div><label>Varyasyon (haritadan)</label><div class="pair2"><input data-g="varV" inputmode="decimal" aria-label="Varyasyon" placeholder="1.0"><select data-g="varH" aria-label="E/W"><option>E</option><option>W</option></select></div></div>
   <div><label for="g_heel">Heel</label><input id="g_heel" data-g="heel" placeholder="±0"></div>
@@ -1699,9 +1700,15 @@ function compG() {
   const vv = optNum(g.varV); r.vr = vv === null || isNaN(vv) ? null : (g.varH === 'W' ? -1 : 1) * Math.abs(vv);
   r.ge = r.gb !== null && !isNaN(r.gb) ? Math.round(d180(r.tb - r.gb) * 10) / 10 : null;
   r.trh = r.ge !== null && r.gh !== null && !isNaN(r.gh) ? n360(r.gh + r.ge) : null;
-  if (r.sb !== null && !isNaN(r.sb)) { r.ce = Math.round(d180(r.tb - r.sb) * 10) / 10; r.ceSrc = 'brg'; }
-  else if (r.trh !== null && r.sh !== null && !isNaN(r.sh)) { r.ce = Math.round(d180(r.trh - r.sh) * 10) / 10; r.ceSrc = 'hdg'; }
-  else r.ce = null;
+  // standard compass: the error comes from whichever of bearing / heading was edited last; the other is derived from it
+  const hasSb = r.sb !== null && !isNaN(r.sb), hasSh = r.sh !== null && !isNaN(r.sh);
+  let src = g.sSrc || (hasSb ? 'brg' : 'hdg');
+  if (src === 'hdg' && !(hasSh && r.trh !== null)) src = hasSb ? 'brg' : null;
+  if (src === 'brg' && !hasSb) src = (hasSh && r.trh !== null) ? 'hdg' : null;
+  r.sbAuto = false; r.shAuto = false; r.ce = null;
+  const r1 = x => { const v = Math.round(n360(x) * 10) / 10; return v >= 360 ? v - 360 : v; };
+  if (src === 'brg') { r.ce = Math.round(d180(r.tb - r.sb) * 10) / 10; r.ceSrc = 'brg'; if (r.trh !== null) { r.sh = r1(r.trh - r.ce); r.shAuto = true; } }
+  else if (src === 'hdg') { r.ce = Math.round(d180(r.trh - r.sh) * 10) / 10; r.ceSrc = 'hdg'; r.sb = r1(r.tb - r.ce); r.sbAuto = true; }
   r.dev = r.ce !== null && r.vr !== null ? Math.round((r.ce - r.vr) * 10) / 10 : null;
   r.ste = r.trh !== null && r.th !== null && !isNaN(r.th) ? Math.round(d180(r.trh - r.th) * 10) / 10 : null;
   r.stdev = r.ste !== null && r.vr !== null ? Math.round((r.ste - r.vr) * 10) / 10 : null;
@@ -1833,6 +1840,8 @@ function stepsG(r) {
   if (r.ge !== null) s += row(L('Gyro hatası = True − Gyro', 'Gyro error = True − Gyro'), `${fB(r.tb)} − ${fB(r.gb)} = ${fErr(r.ge)}`, r.ge > 0 ? L('True büyük: hata E (+), gyro düşük okuyor (low).', 'True is greater: error E (+), gyro reads low.') : r.ge < 0 ? L('True küçük: hata W (−), gyro yüksek okuyor (high).', 'True is smaller: error W (−), gyro reads high.') : L('Hata yok.', 'No error.'), 1);
   else s += row(L('Gyro hatası', 'Gyro error'), '—', L('Gyro kerterizini gir.', 'Enter the gyro bearing.'));
   if (r.trh !== null) s += row(L('True pruva = Gyro pruva + gyro hatası', 'True heading = gyro heading + gyro error'), `${fB(r.gh)} ${r.ge >= 0 ? '+' : '−'} ${Math.abs(r.ge).toFixed(1)} = ${fB(r.trh)}°`, '');
+  if (r.ce !== null && r.shAuto) s += row(L('Standart pruva (hesaplanan) = true pruva − hata', 'Standard heading (calculated) = true heading − error'), `${fB(r.trh)} − (${fErr(r.ce)}) = ${fB(r.sh)}`, L('Pusulada okunması gereken değer; okuduğunla karşılaştır.', 'The value the compass should show; compare with your reading.'));
+  if (r.ce !== null && r.sbAuto) s += row(L('Standart kerteriz (hesaplanan) = true kerteriz − hata', 'Standard bearing (calculated) = true bearing − error'), `${fB(r.tb)} − (${fErr(r.ce)}) = ${fB(r.sb)}`, '');
   if (r.ce !== null) s += row(L('Standart pusula hatası', 'Standard compass error'), r.ceSrc === 'brg' ? `${fB(r.tb)} − ${fB(r.sb)} = ${fErr(r.ce)}` : `${fB(r.trh)} − ${fB(r.sh)} = ${fErr(r.ce)}`, r.ceSrc === 'brg' ? L('True kerteriz − standart pusula kerterizi.', 'True bearing − standard compass bearing.') : L('True pruva − standart pusula pruvası.', 'True heading − standard compass heading.'), 1);
   if (r.dev !== null) s += row(L('Deviation (standart) = hata − varyasyon', 'Deviation (standard) = error − variation'), `${fErr(r.ce)} − (${fErr(r.vr)}) = ${fErr(r.dev)}`, L('Varyasyon haritadan, yılı için düzeltilmiş.', 'Variation from the chart, corrected for the year.'));
   if (r.ste !== null) s += row(L('Steering pusula hatası', 'Steering compass error'), `${fB(r.trh)} − ${fB(r.th)} = ${fErr(r.ste)}`, L('True pruva − steering pusula pruvası.', 'True heading − steering compass heading.'));
@@ -1840,6 +1849,13 @@ function stepsG(r) {
   s += '</table>';
   if (r.amp !== undefined && r.hc < 3 && r.hc > -2) s += `<p class="note">${L(`Cisim ufka yakın. Kontrol için amplitude: sin Amp = sin Dec / cos Lat → Amp = ${Math.abs(r.amp).toFixed(1)}°. Program saati bildiği için kerterizi doğrudan hesaplıyor, amplitude yalnızca karşılaştırma içindir.`, `The body is near the horizon. Amplitude as a check: sin Amp = sin Dec / cos Lat → Amp = ${Math.abs(r.amp).toFixed(1)}°. The program knows the time and computes the bearing directly; the amplitude is for comparison only.`)}</p>`;
   return s;
+}
+// keep the derived standard-compass box in step with the error (marked as calculated)
+function syncStd(r) {
+  const fb = $('#g_sb'), fh = $('#g_sh'); if (!fb || !fh) return;
+  const set = (el, k, auto, val) => { el.classList.toggle('autov', !!auto); el.title = auto ? L('Hatadan hesaplandı. Değiştirirsen hata bu kutudan hesaplanır.', 'Calculated from the error. If you change it, the error is calculated from this box.') : '';
+    if (auto && document.activeElement !== el) { const s = fB(val); if (el.value !== s) { el.value = s; G()[k] = s; save(); } } };
+  set(fb, 'sb', r.sbAuto, r.sb); set(fh, 'sh', r.shAuto, r.sh);
 }
 function updateG() {
   const r = compG(); GLAST = r;
@@ -1854,6 +1870,7 @@ function updateG() {
     ${big(L('Steering pusula hatası', 'Steering compass error'), r.ste !== null ? fErr(r.ste) : '—', r.stdev !== null ? `deviation ${fErr(r.stdev)}` : L('pruvaları gir', 'enter the headings'))}
    </div>${r.warn.map(w => `<p class="err">${esc(w)}</p>`).join('')}`;
   st.innerHTML = stepsG(r);
+  syncStd(r);
   lg.innerHTML = `<div class="scroll">${logTable([logRow(r)])}</div>`;
   drawG(r);
 }
@@ -1867,12 +1884,12 @@ function renderGRecords(hl) {
 }
 $('#g_body').innerHTML = bodyOptsF();
 document.querySelectorAll('#gyro [data-g]').forEach(el => { el.value = G()[el.dataset.g] ?? ''; });
-$('#gyro').addEventListener('input', e => { const k = e.target.dataset.g; if (!k) return; G()[k] = e.target.value; if (k === 'body') G().sample = false; save(); updateG(); });
+$('#gyro').addEventListener('input', e => { const k = e.target.dataset.g; if (!k) return; G()[k] = e.target.value; if (k === 'body') G().sample = false; if (k === 'sb') G().sSrc = 'brg'; if (k === 'sh') G().sSrc = 'hdg'; save(); updateG(); });
 $('#gyro').addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
   if (t.dataset.gm) { S.gyro.mode = t.dataset.gm; save(); drawG(GLAST); return; }
   if (t.id === 'gnow') { const n = new Date(); G().date = n.toISOString().slice(0, 10); G().time = hms(n.getTime()); ['date', 'time'].forEach(k => { $('#g_' + k).value = G()[k]; }); save(); updateG(); return; }
-  if (t.id === 'gclearsample') { const c = G(); Object.assign(c, { sample: false, gb: '', sb: '', gh: '', sh: '', th: '', remarks: '' }); document.querySelectorAll('#gyro [data-g]').forEach(el => { el.value = c[el.dataset.g] ?? ''; }); save(); updateG(); return; }
+  if (t.id === 'gclearsample') { const c = G(); Object.assign(c, { sample: false, gb: '', sb: '', gh: '', sh: '', th: '', remarks: '', sSrc: '' }); document.querySelectorAll('#gyro [data-g]').forEach(el => { el.value = c[el.dataset.g] ?? ''; }); save(); updateG(); return; }
   if (t.id === 'gadd') { if (!GLAST || GLAST.err) return; const nr = logRow(GLAST); S.gyro.records.push(nr); sortRec(); save(); renderGRecords(S.gyro.records.indexOf(nr)); t.textContent = L('Eklendi', 'Added'); setTimeout(() => { t.textContent = L('Kayda ekle', 'Add to record'); }, 1500); return; }
   if (t.id === 'gcopy') { if (!GLAST || GLAST.err) return; try { await navigator.clipboard.writeText(logRow(GLAST).join('\t')); t.textContent = L('Kopyalandı', 'Copied'); } catch (er) { t.textContent = L('Kopyalanamadı', 'Could not copy'); } setTimeout(() => { t.textContent = L('Satırı kopyala', 'Copy line'); }, 1500); return; }
   if (t.dataset.gdel !== undefined) { S.gyro.records.splice(+t.dataset.gdel, 1); save(); renderGRecords(); return; }
@@ -2237,7 +2254,7 @@ const I18N = {
   '2 · Mevki (GPS)': '2 · Position (GPS)', 'Enlem': 'Latitude', 'Boylam': 'Longitude',
   '3 · Kerteriz ve pruvalar (aynı anda oku)': '3 · Bearings and headings (read at the same moment)', 'Gyro kerterizi (°)': 'Gyro bearing (°)', 'Standart pusula kerterizi (°)': 'Standard compass bearing (°)',
   'Gyro pruva (°)': 'Gyro heading (°)', 'Standart pusula pruva (°)': 'Standard compass heading (°)', 'Steering pusula pruva (°)': 'Steering compass heading (°)',
-  'Standart pusula hatası için ya kerteriz ya da pruva yeterli. İkisi de varsa kerteriz kullanılır.': 'For the standard compass error either the bearing or the heading is enough. If both are given, the bearing is used.',
+  'Standart pusula hatası için ya kerteriz ya da pruva yeterli. İkisi de varsa kerteriz kullanılır.': 'Enter either the standard bearing or the heading; the other is calculated from the error (blue). The error is found from whichever you changed last.',
   '4 · Varyasyon ve kayıt bilgileri': '4 · Variation and record details', 'Varyasyon (haritadan)': 'Variation (from the chart)',
   '3D görünüm': '3D view', '2D pusula diyagramı': '2D compass diagram',
   "3D: sürükleyerek döndür. Turuncu çizgi cismin gerçek kerterizi, kesikli mavi çizgi gyro'nun kuzeyi. Aradaki açı farkı okunabilsin diye büyütülerek çizildi.": "3D: drag to rotate. The orange line is the body's true bearing, the dashed blue line is gyro north. The angle between them is exaggerated so it can be read.",
